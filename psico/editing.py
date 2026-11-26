@@ -4,6 +4,7 @@
 License: BSD-2-Clause
 '''
 
+import functools
 import sys
 
 from pymol import cmd, CmdException
@@ -645,6 +646,61 @@ SEE ALSO
             _self.set_dihedral(x[0], x[1], x[2], x[3], phi, state, quiet)
         if psi is not None:
             _self.set_dihedral(x[1], x[2], x[3], x[4], psi, state, quiet)
+
+
+def _get_chem_comp_bonds():
+    import os
+    import pandas as pd
+    from biotite.structure.io.pdbx import CIFFile
+
+    file = CIFFile.read(os.path.expandvars("$PYMOL_PATH/data/chem_comp_bond-top100.cif"))
+    table = file["chem_comp_bond_top100"]["chem_comp_bond"]
+    df = pd.DataFrame({k: v.as_array() for (k, v) in table.items()})
+    return df
+
+
+@functools.cache
+def _get_chem_comp_bonds_to_hydro():
+    df = _get_chem_comp_bonds()
+    m = df["atom_id_2"].str.startswith("H")
+    return df[m]
+
+
+@functools.cache
+def _get_hydrogen_neighbors(resn: str, name: str) -> list[str]:
+    df = _get_chem_comp_bonds_to_hydro()
+    m = (df["comp_id"] == resn) & (df["atom_id_1"] == name)
+    return df[m]["atom_id_2"].tolist()
+
+
+@cmd.extend
+def rename_hydrogens(selection: str = "polymer", *, _self=cmd):
+    '''
+DESCRIPTION
+
+    Rename hydrogens to dictionary names from the chemical components dictionary
+    '''
+    from . import querying
+
+    sele_h = _self.get_unused_name("_tmp_h")
+    sele_p = _self.get_unused_name("_tmp_p")
+    sele_p_next = _self.get_unused_name("_tmp_p_next")
+    _self.select(sele_h, f"({selection}) & hydro")
+    _self.select(sele_p, f"bound_to {sele_h}")
+    try:
+        while _self.pop(sele_p_next, sele_p):
+            resn, name = querying.iterate_to_list(sele_p_next, "resn, name", _self=_self)[0]
+            names_h = _get_hydrogen_neighbors(resn, name)
+            _self.alter(
+                f"{sele_h} & bound_to {sele_p_next}",
+                "name = next(names_h_iter, name)",
+                space={"next": next, "names_h_iter": iter(names_h)},
+                _self=_self,
+            )
+    finally:
+        _self.delete(sele_h)
+        _self.delete(sele_p)
+        _self.delete(sele_p_next)
 
 
 def update_identifiers(target, source, identifiers='segi chain resi',
