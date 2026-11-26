@@ -193,7 +193,7 @@ SEE ALSO
 
 
 def apbs_surface(selection='all', maximum=None, minimum=None, map_name=None,
-        ramp_name=None, grid=0.5, quiet=1, *, group_name=None, _self=cmd):
+        ramp_name=None, grid=0.5, quiet=1, *, group_name=None, exe='', _self=cmd):
     '''
 DESCRIPTION
 
@@ -228,7 +228,7 @@ SEE ALSO
     if group_name is None:
         group_name = _self.get_unused_name('apbs')
 
-    map_new_apbs(map_name, selection, float(grid), quiet=quiet)
+    map_new_apbs(map_name, selection, float(grid), quiet=quiet, exe=exe)
 
     if maximum is not None:
         maximum = float(maximum)
