@@ -762,6 +762,89 @@ ARGUMENTS
     _self.h_add(selection, state=state, quiet=quiet)
 
 
+@cmd.extend
+def h_add_openmm(selection='enabled', state=-1, ff='amber14-all.xml',
+        quiet=1, _self=cmd):
+    '''
+DESCRIPTION
+
+    Add hydrogens with OpenMM
+
+ARGUMENTS
+
+    selection = str: atom selection {default: enabled}
+
+    state = int: object state {default: -1}
+
+    ff = str: space-separated force field XML file(s) {default: amber14-all.xml}
+
+    quiet = 0/1: print energy {default: 1}
+
+SEE ALSO
+
+    h_add
+    '''
+    import openmm as mm
+    from openmm import app, unit
+    import io
+    import numpy
+
+    def make_pos_key(pos: unit.quantity.Quantity) -> tuple[float, ...]:
+        return tuple(round(float(x), 4) for x in pos.value_in_unit(unit.nanometer))
+
+    state = int(state)
+    nsteps = int(nsteps)
+    quiet = int(quiet)
+
+    sele = _self.get_unused_name('_sele')
+    natoms = _self.select(sele, selection, 0)
+
+    try:
+        if natoms == 0:
+            raise CmdException('empty selection')
+
+        # Get structure as PDB
+        pdbstr = _self.get_str('pdb', sele, state)
+        pdb = app.PDBFile(io.StringIO(pdbstr))
+
+        for atom in pdb.topology.atoms():
+            if atom.formalCharge:
+                raise UserWarning(atom)
+
+        # Force field
+        forcefield = app.ForceField(*ff.split())
+
+        # Build modeller
+        modeller = app.Modeller(pdb.topology, pdb.positions)
+
+        # Add missing hydrogens
+        coords_hash = set(map(make_pos_key, modeller.positions))
+        modeller.addHydrogens(forcefield)
+        indices_map = [i for (i, pos) in enumerate(modeller.positions) if make_pos_key(pos) in coords_hash]
+
+        with open("/tmp/foo/out.pdb", "w") as handle:
+            app.PDBFile.writeFile(modeller.topology, modeller.positions, handle)
+
+        coords = numpy.array(
+            openmm_state.getPositions().value_in_unit(unit.angstrom)
+        )[indices_map]
+
+        if not quiet:
+            e = openmm_state.getPotentialEnergy().value_in_unit(
+                unit.kilojoules_per_mole)
+            print(' Energy: %8.2f kJ/mol' % e)
+
+        # Update PyMOL
+        if name:
+            _self.create(name, sele, state, 1)
+            _self.load_coords(coords, name, 1)
+        else:
+            _self.load_coords(coords, sele, state)
+
+    finally:
+        _self.delete(sele)
+
+
 if 'split_chains' not in cmd.keyword:
     cmd.extend('split_chains', split_chains)
 cmd.extend('split_molecules', split_molecules)
