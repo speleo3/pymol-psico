@@ -436,16 +436,16 @@ def get_seq(selection, chainbreak='/', unknown='A', *, _self=cmd):
     seq_list = []
 
     _self.iterate('(%s) & polymer' % (selection),
-            'seq_list.append((resn, resv))',
+            'seq_list.append((segi, chain, resn, resv))',
             space={'seq_list': seq_list})
 
     def seqbuilder():
         from . import one_letter
         prev_resv = None
-        for resn, resv in seq_list:
+        for segi, chain, resn, resv in seq_list:
             if resv != prev_resv:
-                if prev_resv is not None and resv != prev_resv + 1:
-                    yield chainbreak
+                if ('{' in chainbreak if prev_resv is None else resv != prev_resv + 1):
+                    yield chainbreak.format(segi=segi, chain=chain, resi=resv)
                 if resn in one_letter:
                     yield one_letter[resn]
                 else:
