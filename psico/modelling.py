@@ -436,16 +436,16 @@ def get_seq(selection, chainbreak='/', unknown='A', *, _self=cmd):
     seq_list = []
 
     _self.iterate('(%s) & polymer' % (selection),
-            'seq_list.append((segi, chain, resn, resv))',
+            'seq_list.append((resn, resv))',
             space={'seq_list': seq_list})
 
     def seqbuilder():
         from . import one_letter
         prev_resv = None
-        for segi, chain, resn, resv in seq_list:
+        for resn, resv in seq_list:
             if resv != prev_resv:
-                if ('{' in chainbreak if prev_resv is None else resv != prev_resv + 1):
-                    yield chainbreak.format(segi=segi, chain=chain, resi=resv)
+                if prev_resv is not None and resv != prev_resv + 1:
+                    yield chainbreak
                 if resn in one_letter:
                     yield one_letter[resn]
                 else:
@@ -619,8 +619,6 @@ ARGUMENTS
     fix = restrain | fix | protect | none: Method for fixing updated atoms
     disulfide = 0 or 1: Whether to create disulfide bonds {default: 1}
     """
-    import random
-
     (mobile_object, ) = _self.get_object_list(mobile)
     _self.sculpt_activate(mobile_object, state)
     update_align(mobile, target, state, fix=fix, quiet=quiet, _self=_self)
@@ -635,18 +633,7 @@ ARGUMENTS
         if sele:
             cmd.remove(f"hydro and bound_to ({sele})")
 
-    n_randomize = 4
-    for i in range(n_randomize):
-        _self.alter_state(state, mobile,
-            "(x,y,z)=("
-                "x + (_random() - 0.5) * _factor,"
-                "y + (_random() - 0.5) * _factor,"
-                "z + (_random() - 0.5) * _factor,"
-            ")", space={
-            "_random": random.random,
-            "_factor": 4 / (i + 1),
-        })
-        _self.sculpt_iterate(mobile, state, cycles // n_randomize)
+    _self.sculpt_iterate(mobile, state, cycles)
 
 
 @cmd.extendaa(_auto_arg0_align)
