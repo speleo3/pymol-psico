@@ -605,6 +605,8 @@ def sculpt_homolog(mobile: str,
                    *,
                    fix: str = "restrain",
                    disulfide: bool = True,
+                   randomize_cycles: int = 0,
+                   randomize_radius: float = 2.0,
                    quiet: int = 1,
                    _self=cmd):
     """
@@ -618,7 +620,14 @@ ARGUMENTS
 
     fix = restrain | fix | protect | none: Method for fixing updated atoms
     disulfide = 0 or 1: Whether to create disulfide bonds {default: 1}
+    randomize_cycles = int: Number of coordinate randomization iterations
+    randomize_radius = float: Maximum coordinate randomization radius
     """
+    import random
+
+    randomize_cycles = int(randomize_cycles)
+    randomize_radius = float(randomize_radius)
+
     (mobile_object, ) = _self.get_object_list(mobile)
     _self.sculpt_activate(mobile_object, state)
     update_align(mobile, target, state, fix=fix, quiet=quiet, _self=_self)
@@ -633,7 +642,20 @@ ARGUMENTS
         if sele:
             cmd.remove(f"hydro and bound_to ({sele})")
 
-    _self.sculpt_iterate(mobile, state, cycles)
+    for i in range(randomize_cycles):
+        _self.alter_state(state, mobile,
+            "(x,y,z)=("
+                "x + (_random() - 0.5) * _factor,"
+                "y + (_random() - 0.5) * _factor,"
+                "z + (_random() - 0.5) * _factor,"
+            ")", space={
+            "_random": random.random,
+            "_factor": randomize_radius * 2 / (i + 1),
+        })
+        _self.sculpt_iterate(mobile, state, cycles // randomize_cycles)
+
+    if not randomize_cycles:
+        _self.sculpt_iterate(mobile, state, cycles)
 
 
 @cmd.extendaa(_auto_arg0_align)
