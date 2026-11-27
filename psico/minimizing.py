@@ -229,6 +229,121 @@ ARGUMENTS
         _self.delete(sele)
 
 
+@cmd.extend
+def minimize_openmm(selection='enabled', state=-1, ff='amber14-all.xml',
+        nsteps=500, name='', quiet=1, _self=cmd):
+    '''
+DESCRIPTION
+
+    Energy minimization with OpenMM
+
+    Supports fixed atoms (flag fix)
+
+ARGUMENTS
+
+    selection = str: atom selection {default: enabled}
+
+    state = int: object state {default: -1}
+
+    ff = str: space-separated force field XML file(s) {default: amber14-all.xml}
+
+    nsteps = int: maximum number of minimization steps, 0 = unlimited {default: 500}
+
+    name = str: name of new object, or empty to update in place {default: }
+
+    quiet = 0/1: print energy {default: 1}
+
+SEE ALSO
+
+    minimize_ob, minimize_rdkit
+    '''
+    import openmm as mm
+    from openmm import app, unit
+    import io
+    import numpy
+
+    def make_pos_key(pos: unit.quantity.Quantity) -> tuple[float, ...]:
+        return tuple(round(float(x), 4) for x in pos.value_in_unit(unit.nanometer))
+
+    state = int(state)
+    nsteps = int(nsteps)
+    quiet = int(quiet)
+
+    sele = _self.get_unused_name('_sele')
+    natoms = _self.select(sele, selection, 0)
+
+    try:
+        if natoms == 0:
+            raise CmdException('empty selection')
+
+        # Get structure as PDB
+        pdbstr = _self.get_str('pdb', sele, state)
+        pdb = app.PDBFile(io.StringIO(pdbstr))
+
+        # Force field
+        forcefield = app.ForceField(*ff.split())
+
+        # Build modeller
+        modeller = app.Modeller(pdb.topology, pdb.positions)
+
+        # Add missing hydrogens
+        coords_hash = set(map(make_pos_key, modeller.positions))
+        modeller.addHydrogens(forcefield)
+        indices_map = [i for (i, pos) in enumerate(modeller.positions) if make_pos_key(pos) in coords_hash]
+
+        # Create system (no periodic boundary conditions)
+        system = forcefield.createSystem(
+            modeller.topology,
+            nonbondedMethod=app.NoCutoff,
+        )
+
+        # Fixed atoms: strong positional restraints
+        fixed_indices = get_fixed_indices(sele, state, _self)
+        if fixed_indices:
+            force = mm.CustomExternalForce('k*((x-x0)^2+(y-y0)^2+(z-z0)^2)')
+            force.addGlobalParameter('k', 1e5)  # kJ/mol/nm^2
+            force.addPerParticleParameter('x0')
+            force.addPerParticleParameter('y0')
+            force.addPerParticleParameter('z0')
+            for idx in fixed_indices:
+                idx = indices_map[idx]
+                pos = modeller.positions[idx].value_in_unit(unit.nanometer)
+                force.addParticle(idx, pos)
+            system.addForce(force)
+
+        # Simulation setup (integrator only needed to construct Simulation)
+        integrator = mm.VerletIntegrator(1.0 * unit.femtosecond)
+        simulation = app.Simulation(modeller.topology, system, integrator)
+        simulation.context.setPositions(modeller.positions)
+
+        # Minimize
+        simulation.minimizeEnergy(maxIterations=nsteps)
+
+        # Extract minimized coordinates (original atoms only, convert nm -> Angstrom)
+        openmm_state = simulation.context.getState(
+            getPositions=True,
+            getEnergy=not quiet,
+        )
+        coords = numpy.array(
+            openmm_state.getPositions().value_in_unit(unit.angstrom)
+        )[indices_map]
+
+        if not quiet:
+            e = openmm_state.getPotentialEnergy().value_in_unit(
+                unit.kilojoules_per_mole)
+            print(' Energy: %8.2f kJ/mol' % e)
+
+        # Update PyMOL
+        if name:
+            _self.create(name, sele, state, 1)
+            _self.load_coords(coords, name, 1)
+        else:
+            _self.load_coords(coords, sele, state)
+
+    finally:
+        _self.delete(sele)
+
+
 def clean_ob(selection, present='', state=-1, fix='', restrain='',
         method='mmff', save_undo=1, message=None,
         _self=cmd):
@@ -267,6 +382,7 @@ cmd.auto_arg[0].update([
     ('clean_ob', cmd.auto_arg[0]['zoom']),
     ('minimize_ob', cmd.auto_arg[0]['zoom']),
     ('minimize_rdkit', cmd.auto_arg[0]['zoom']),
+    ('minimize_openmm', cmd.auto_arg[0]['zoom']),
 ])
 
 # vi:expandtab:smarttab
