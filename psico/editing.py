@@ -820,7 +820,7 @@ ARGUMENTS
 
 @cmd.extend
 def h_add_openmm(selection='enabled', state=-1, ff='amber14-all.xml',
-        quiet=1, _self=cmd):
+        quiet=1, name='', _self=cmd):
     '''
 DESCRIPTION
 
@@ -836,6 +836,9 @@ ARGUMENTS
 
     quiet = 0/1: print energy {default: 1}
 
+    name = str: create new object with this name, or empty to add hydrogens
+        to the object of the selection {default: }
+
 SEE ALSO
 
     h_add
@@ -849,7 +852,6 @@ SEE ALSO
         return tuple(round(float(x), 4) for x in pos.value_in_unit(unit.nanometer))
 
     state = int(state)
-    nsteps = int(nsteps)
     quiet = int(quiet)
 
     sele = _self.get_unused_name('_sele')
@@ -873,29 +875,76 @@ SEE ALSO
         # Build modeller
         modeller = app.Modeller(pdb.topology, pdb.positions)
 
-        # Add missing hydrogens
+        # Add missing hydrogens, remember which atoms are new
         coords_hash = set(map(make_pos_key, modeller.positions))
         modeller.addHydrogens(forcefield)
-        indices_map = [i for (i, pos) in enumerate(modeller.positions) if make_pos_key(pos) in coords_hash]
+        all_atoms = list(modeller.topology.atoms())
+        h_atoms = []
+        h_coords = []
+        for i, pos in enumerate(modeller.positions):
+            if make_pos_key(pos) not in coords_hash:
+                h_atoms.append(all_atoms[i])
+                h_coords.append(pos.value_in_unit(unit.angstrom))
+        h_coords = numpy.array(h_coords)
 
-        with open("/tmp/foo/out.pdb", "w") as handle:
-            app.PDBFile.writeFile(modeller.topology, modeller.positions, handle)
-
-        coords = numpy.array(
-            openmm_state.getPositions().value_in_unit(unit.angstrom)
-        )[indices_map]
+        # Build system and get state (for potential energy)
+        system = forcefield.createSystem(modeller.topology)
+        context = mm.Context(system, mm.VerletIntegrator(1.0 * unit.femtoseconds))
+        context.setPositions(modeller.positions)
+        openmm_state = context.getState(getPositions=True, getEnergy=not quiet)
 
         if not quiet:
             e = openmm_state.getPotentialEnergy().value_in_unit(
                 unit.kilojoules_per_mole)
             print(' Energy: %8.2f kJ/mol' % e)
 
-        # Update PyMOL
+        # Add hydrogen atoms to PyMOL
         if name:
             _self.create(name, sele, state, 1)
-            _self.load_coords(coords, name, 1)
+            chain2obj = {atom.residue.chain.id: name for atom in h_atoms}
         else:
-            _self.load_coords(coords, sele, state)
+            chain2obj = {}
+            for atom in h_atoms:
+                cid = atom.residue.chain.id
+                if cid not in chain2obj:
+                    objs = _self.get_object_list('(%s) and chain %s' % (selection, cid))
+                    if not objs:
+                        raise CmdException('no object found for chain ' + repr(cid))
+                    chain2obj[cid] = objs[0]
+
+        # Bonds from new hydrogens to their bonded (existing) atoms
+        h_atom_set = set(h_atoms)
+        h_bonds = {atom: [] for atom in h_atoms}
+        for bond in modeller.topology.bonds():
+            if bond.atom1 in h_atom_set:
+                h_bonds[bond.atom1].append(bond.atom2)
+            if bond.atom2 in h_atom_set:
+                h_bonds[bond.atom2].append(bond.atom1)
+
+        segi = _self.get_model(sele).atom[0].segi
+        for atom, pos in zip(h_atoms, h_coords):
+            res = atom.residue
+            obj = chain2obj[res.chain.id]
+            _self.pseudoatom(
+                obj,
+                pos=[float(x) for x in pos],
+                name=atom.name,
+                resn=res.name,
+                resi=str(res.id),
+                chain=res.chain.id,
+                segi=segi,
+                elem=atom.element.symbol if atom.element else 'H',
+                hetatm=0,
+                q=1.0,
+                quiet=1,
+            )
+            hsele = "%s and name '%s' and resi %s and chain %s" % (
+                obj, atom.name, res.id, res.chain.id)
+            for partner in h_bonds[atom]:
+                pres = partner.residue
+                psele = "%s and name '%s' and resi %s and chain %s" % (
+                    obj, partner.name, pres.id, pres.chain.id)
+                _self.bond(hsele, psele)
 
     finally:
         _self.delete(sele)
