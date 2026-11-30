@@ -10,6 +10,16 @@ FILENAME_MULTISTATE = os.path.join(DATA_DIR, '1nmr-frag-nohydro.pdb')
 FILENAME_WITH_MSE = os.path.join(DATA_DIR, '2x19-frag-mse.pdb')
 
 
+def _fab_capped_peptide(name='m1'):
+    # tripeptide ALA-CYS-GLY with capped C-terminus, no hydrogens, no formal charges
+    cmd.fab('ACG', name)
+    cmd.remove(name + ' and hydro')
+    cmd.edit(name + ' and resi 3 and name C')
+    cmd.attach('O', 4, 2, 'OXT')
+    cmd.unpick()
+    cmd.alter(name, 'formal_charge=0')
+
+
 def test_split_chains():
     cmd.reinitialize()
     cmd.fab('ACD', 'm1', chain='A')
@@ -268,3 +278,38 @@ def test_protonate_fc():
     assert cmd.count_atoms("hydro") == 28
     psico.editing.protonate_fc("m1", pH=13.0)
     assert cmd.count_atoms("hydro") == 26  # deprotonated N-term
+
+
+@pytest.mark.openmm
+def test_h_add_openmm():
+    pytest.importorskip("openmm")
+    cmd.reinitialize()
+    _fab_capped_peptide()
+    n_heavy = cmd.count_atoms("m1")
+
+    # in place: hydrogens are added to the object, with bonds
+    psico.editing.h_add_openmm("m1")
+    n_h = cmd.count_atoms("m1 and hydro")
+    assert n_h > 0
+    assert cmd.count_atoms("m1") == n_heavy + n_h
+    assert cmd.count_atoms(
+        "m1 and hydro and not bound_to (m1 and not hydro)") == 0
+
+    # name= creates a new object with hydrogens, source object untouched
+    cmd.reinitialize()
+    _fab_capped_peptide()
+    psico.editing.h_add_openmm("m1", name="m2")
+    assert "m2" in cmd.get_names()
+    assert cmd.count_atoms("m1 and hydro") == 0
+    assert cmd.count_atoms("m2 and hydro") == n_h
+    assert cmd.count_atoms(
+        "m2 and hydro and not bound_to (m2 and not hydro)") == 0
+
+    # empty selection raises
+    with pytest.raises(CmdException):
+        psico.editing.h_add_openmm("m1 and name ZZZ")
+
+    # formal charges raise
+    cmd.alter("m1 and name CA and resi 1", "formal_charge=1")
+    with pytest.raises(UserWarning):
+        psico.editing.h_add_openmm("m1")

@@ -899,6 +899,14 @@ SEE ALSO
             print(' Energy: %8.2f kJ/mol' % e)
 
         # Add hydrogen atoms to PyMOL
+        def atom_sele(obj, atom):
+            res = atom.residue
+            sele_str = "%s and name '%s' and resi %s" % (obj, atom.name, res.id)
+            chain = res.chain.id.strip()
+            if chain:
+                sele_str += " and chain '%s'" % chain
+            return sele_str
+
         if name:
             _self.create(name, sele, state, 1)
             chain2obj = {atom.residue.chain.id: name for atom in h_atoms}
@@ -907,7 +915,10 @@ SEE ALSO
             for atom in h_atoms:
                 cid = atom.residue.chain.id
                 if cid not in chain2obj:
-                    objs = _self.get_object_list('(%s) and chain %s' % (selection, cid))
+                    sele_str = '(%s)' % selection
+                    if cid.strip():
+                        sele_str += " and chain '%s'" % cid.strip()
+                    objs = _self.get_object_list(sele_str)
                     if not objs:
                         raise CmdException('no object found for chain ' + repr(cid))
                     chain2obj[cid] = objs[0]
@@ -938,13 +949,9 @@ SEE ALSO
                 q=1.0,
                 quiet=1,
             )
-            hsele = "%s and name '%s' and resi %s and chain %s" % (
-                obj, atom.name, res.id, res.chain.id)
+            hsele = atom_sele(obj, atom)
             for partner in h_bonds[atom]:
-                pres = partner.residue
-                psele = "%s and name '%s' and resi %s and chain %s" % (
-                    obj, partner.name, pres.id, pres.chain.id)
-                _self.bond(hsele, psele)
+                _self.bond(hsele, atom_sele(obj, partner))
 
     finally:
         _self.delete(sele)
