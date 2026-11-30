@@ -239,6 +239,19 @@ def test_update_identifiers():
     assert set(my_values) == set(["Segi"])
 
 
+def test_rename_hydrogens():
+    pytest.importorskip("biotite")
+    cmd.reinitialize()
+    cmd.fab("A", "m1")  # single ALA residue with hydrogens
+    assert cmd.count_atoms("m1 and hydro") == 5
+    cmd.alter("m1 and hydro", 'name = "HX"')
+    psico.editing.rename_hydrogens("m1")
+    names = []
+    cmd.iterate("m1 and hydro", "names.append(name)", space=locals())
+    assert "HX" not in names
+    assert set(names) == {"H", "HA", "HB1", "HB2", "HB3"}
+
+
 def test_protonate_fc():
     cmd.reinitialize()
     cmd.fab("EHK", "m1")
